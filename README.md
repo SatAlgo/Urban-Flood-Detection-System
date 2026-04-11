@@ -29,33 +29,31 @@ git clone https://github.com/jagdishbabalsure/Urban-Flood-Prediction-System.git
 cd Urban-Flood-Prediction-System
 ```
 
-### 2. Backend Configuration (Python)
-Navigate to the backend directory and set up a virtual environment:
+### 2. Configure Environment Variables
+Before running the project, you must set up your API keys:
+1. Navigate to the backend folder: `cd backend`
+2. Copy the example file: `cp .env.example .env` (or use `copy` on Windows)
+3. Edit `.env` and paste your **Gemini API Key**.
 
+### 3. Backend Setup (Python)
+Navigate to the backend directory and set up a virtual environment:
 ```bash
 cd backend
 python -m venv .venv
+
+# Activate environment
 # On Windows:
-source .venv/Scripts/activate
+.venv\Scripts\activate
 # On Mac/Linux:
 source .venv/bin/activate
 
 pip install -r requirements.txt
-```
-
-**Set up Environment Variables:**
-1. Copy `backend/.env.example` to `backend/.env`.
-2. Open `backend/.env` and add your `GEMINI_API_KEY`.
-
-**Run the Backend:**
-```bash
 python app.py
 ```
-*(Or use `start_backend.bat` on Windows)*
+*(Alternatively, run `start_backend.bat` on Windows)*
 
-### 3. Frontend Configuration (React/Vite)
+### 4. Frontend Setup (React/Vite)
 Open a new terminal and navigate to the frontend directory:
-
 ```bash
 cd frontend
 npm install
