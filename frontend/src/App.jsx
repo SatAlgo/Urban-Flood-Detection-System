@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Activity, CloudRain, Droplets, Mountain, Navigation, ShieldAlert,
   Image as ImageIcon, UploadCloud, Bot, Satellite, AlertTriangle,
@@ -7,12 +7,151 @@ import {
   Map, TrendingUp, Bell, Settings, Database, Eye, Search
 } from 'lucide-react';
 import axios from 'axios';
+import DocsTab from './DocsTab.jsx';
+import FloodMap from './FloodMap.jsx';
+import SimulatorTab from './SimulatorTab.jsx';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine
 } from 'recharts';
+
+/* ── Animated Cursor ── */
+const AnimatedCursor = () => {
+  const cursorRef = useRef(null);
+  const trailRef = useRef(null);
+  const pos = useRef({ x: 0, y: 0 });
+  const trailPos = useRef({ x: 0, y: 0 });
+  const [hovering, setHovering] = useState(false);
+
+  useEffect(() => {
+    const onMove = (e) => {
+      pos.current = { x: e.clientX, y: e.clientY };
+      if (cursorRef.current) {
+        cursorRef.current.style.left = `${e.clientX}px`;
+        cursorRef.current.style.top = `${e.clientY}px`;
+      }
+    };
+
+    let raf;
+    const animateTrail = () => {
+      trailPos.current.x += (pos.current.x - trailPos.current.x) * 0.15;
+      trailPos.current.y += (pos.current.y - trailPos.current.y) * 0.15;
+      if (trailRef.current) {
+        trailRef.current.style.left = `${trailPos.current.x}px`;
+        trailRef.current.style.top = `${trailPos.current.y}px`;
+      }
+      raf = requestAnimationFrame(animateTrail);
+    };
+
+    const onEnter = (e) => {
+      const tag = e.target.tagName;
+      const interactive = e.target.closest('button, a, select, input, .nav-item, .infer-btn, .chat-trigger, .plot-card, .nb-card, .stat-card, .theme-toggle, .dropzone, .alert-card');
+      if (interactive || tag === 'BUTTON' || tag === 'A' || tag === 'SELECT' || tag === 'INPUT') {
+        setHovering(true);
+      }
+    };
+
+    const onLeave = () => setHovering(false);
+
+    window.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseover', onEnter);
+    document.addEventListener('mouseout', onLeave);
+    raf = requestAnimationFrame(animateTrail);
+
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseover', onEnter);
+      document.removeEventListener('mouseout', onLeave);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  return (
+    <>
+      <div ref={cursorRef} className={`custom-cursor ${hovering ? 'hover' : ''}`} />
+      <div ref={trailRef} className={`cursor-trail ${hovering ? 'hover' : ''}`} />
+    </>
+  );
+};
+
+/* ── Floating Particles ── */
+const FloatingParticles = () => {
+  const particles = Array.from({ length: 10 }, (_, i) => ({
+    id: i,
+    size: Math.random() * 3 + 1.5,
+    left: Math.random() * 100,
+    delay: Math.random() * 20,
+    duration: Math.random() * 25 + 20,
+  }));
+
+  return (
+    <div className="particles-container">
+      {particles.map(p => (
+        <div
+          key={p.id}
+          className="particle"
+          style={{
+            width: p.size,
+            height: p.size,
+            left: `${p.left}%`,
+            animationDuration: `${p.duration}s`,
+            animationDelay: `${p.delay}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
+};
+
+/* ── Splash Screen ── */
+const SplashScreen = () => (
+  <div className="splash-screen">
+    <div className="splash-content">
+      <div className="splash-logo">
+        <div className="splash-icon">
+          <ShieldAlert size={32} />
+        </div>
+        <div className="splash-title">Aqua<span>Alert</span></div>
+        <div className="splash-sub">FLOOD RISK INTELLIGENCE PLATFORM</div>
+      </div>
+      <div className="splash-progress">
+        <div className="splash-progress-bar" />
+      </div>
+      <div className="splash-status">Connecting to regional sensors...</div>
+    </div>
+  </div>
+);
+
+/* ── System Status Bar ── */
+const SystemStatusBar = ({ apiPhase, liveData, prediction }) => (
+  <div className="system-status-bar">
+    <div className="ssb-item">
+      <span className={`ssb-dot ${apiPhase === 'ONLINE' ? 'green' : apiPhase === 'OFFLINE' ? 'red' : 'amber'}`} />
+      <span className="ssb-label">API</span>
+      <span className="ssb-value">{apiPhase}</span>
+    </div>
+    <div className="ssb-divider" />
+    <div className="ssb-item">
+      <Database size={11} />
+      <span className="ssb-label">Model</span>
+      <span className="ssb-value">XGBoost Fusion v2</span>
+    </div>
+    <div className="ssb-divider" />
+    <div className="ssb-item">
+      <Radio size={11} />
+      <span className="ssb-label">Last Sync</span>
+      <span className="ssb-value">{liveData?.timestamp || '—'}</span>
+    </div>
+    <div className="ssb-divider" />
+    <div className="ssb-item">
+      <Activity size={11} />
+      <span className="ssb-label">Data Points</span>
+      <span className="ssb-value">{liveData?.timeline?.length ? `${liveData.timeline.length * 6} processed` : '—'}</span>
+    </div>
+  </div>
+);
 
 const API = 'http://localhost:8001/api/v1';
 
@@ -82,17 +221,27 @@ const SectionHeader = ({ icon: Icon, color, title, badge }) => (
   </div>
 );
 
-const StatCard = ({ icon: Icon, color, label, value, sub, trend, trendDir }) => (
+const StatCard = ({ icon: Icon, color, label, value, sub, trend, trendDir, loading }) => (
   <div className="stat-card" style={{ '--accent-color': color, '--icon-bg': `${color}12`, '--icon-border': `${color}25` }}>
-    <div className="stat-card-top">
-      <div className="stat-card-icon"><Icon size={16} color={color} /></div>
-      {trend && <span className={`stat-card-trend ${trendDir}`}>{trend}</span>}
-    </div>
-    <div>
-      <div className="stat-card-value">{value}</div>
-      <div className="stat-card-label">{label}</div>
-      {sub && <div className="stat-card-sub">{sub}</div>}
-    </div>
+    {loading ? (
+      <div className="stat-skeleton">
+        <div className="skel skel-icon" />
+        <div className="skel skel-val" />
+        <div className="skel skel-label" />
+      </div>
+    ) : (
+      <>
+        <div className="stat-card-top">
+          <div className="stat-card-icon"><Icon size={16} color={color} /></div>
+          {trend && <span className={`stat-card-trend ${trendDir}`}>{trend}</span>}
+        </div>
+        <div>
+          <div className="stat-card-value">{value}</div>
+          <div className="stat-card-label">{label}</div>
+          {sub && <div className="stat-card-sub">{sub}</div>}
+        </div>
+      </>
+    )}
   </div>
 );
 
@@ -172,6 +321,20 @@ const NavItem = ({ icon: Icon, label, id, active, badge, badgeColor, onClick }) 
     {label}
     {badge && <span className={`nav-item-badge ${badgeColor || ''} ${badgeColor === 'red' ? 'pulse-red' : ''}`}>{badge}</span>}
   </button>
+);
+
+/* ── API Offline Banner ── */
+const OfflineBanner = ({ onRetry }) => (
+  <div className="offline-banner">
+    <div className="offline-icon"><AlertTriangle size={28} /></div>
+    <div className="offline-text">
+      <div className="offline-title">Backend Offline</div>
+      <div className="offline-sub">Cannot reach the prediction API. Start the backend server to enable live data.</div>
+    </div>
+    <button className="infer-btn" onClick={onRetry} style={{ flexShrink: 0 }}>
+      <Radio size={14} /> Retry Connection
+    </button>
+  </div>
 );
 
 /* ── Custom Recharts Tooltip ── */
@@ -362,11 +525,22 @@ export default function App() {
   return (
     <div className="app">
 
+      {/* Animated Cursor */}
+      <AnimatedCursor />
+
+      {/* Floating Particles Background */}
+      <FloatingParticles />
+
+      {/* Splash Screen */}
+      {loading && !prediction && !liveData && <SplashScreen />}
+
       {/* Toasts */}
       <div className="toast-container">
         {toasts.map(t => (
           <div key={t.id} className={`toast ${t.type}`}>
-            {t.type === 'error' ? '⚠' : t.type === 'success' ? '✓' : 'ℹ'} {t.msg}
+            <span className="toast-icon">{t.type === 'error' ? <AlertTriangle size={14} /> : t.type === 'success' ? <CheckCircle size={14} /> : <Radio size={14} />}</span>
+            <span className="toast-msg">{t.msg}</span>
+            <div className="toast-progress" />
           </div>
         ))}
       </div>
@@ -409,6 +583,14 @@ export default function App() {
           badge={alertsData?.summary?.critical > 0 ? 'CRITICAL' : (alertsData?.summary?.warning > 0 ? 'WARNING' : null)}
           badgeColor={alertsData?.summary?.critical > 0 ? 'red' : (alertsData?.summary?.warning > 0 ? 'amber' : '')}
         />
+        <NavItem icon={BarChart2} label="Analytics" id="analytics" active={tab === 'analytics'} onClick={setTab} />
+        <NavItem icon={Database} label="Models" id="models" active={tab === 'models'} onClick={setTab} />
+        <NavItem icon={Brain} label="GAN Sim" id="simulator" active={tab === 'simulator'} onClick={setTab} />
+        <div className="nav-spacer" />
+        <div className="nav-divider" />
+        <NavItem icon={BookOpen} label="Docs" id="docs" active={tab === 'docs'} onClick={setTab} />
+        <NavItem icon={Map} label="Flood Map" id="map" active={tab === 'map'} onClick={setTab} />
+        <NavItem icon={Settings} label="Settings" id="settings" active={tab === 'settings'} onClick={setTab} />
       </nav>
 
       {/* Body */}
@@ -430,47 +612,72 @@ export default function App() {
           )}
 
           {tab === 'dashboard' && <>
-            <div className="page-header">
-              <div>
-                <div className="page-title">Flood Risk Dashboard</div>
-                <div className="page-subtitle">{targetCity.charAt(0).toUpperCase() + targetCity.slice(1)} • Real-time monitoring • Advanced fusion algorithms</div>
+            {/* Offline Banner */}
+            {apiPhase === 'OFFLINE' && <OfflineBanner onRetry={() => { setPrediction(null); setLiveData(null); }} />}
+
+            {/* Top Row: Stats + Hero */}
+            <div className="dashboard-top animate-in">
+              {/* Stat Cards 2x2 */}
+              <div className="stat-grid-2x2">
+                <StatCard icon={ShieldAlert} color={floodColor} loading={loading}
+                  label="Flood Probability" value={`${floodProb.toFixed(1)}%`}
+                  sub="AI predictive score" trend={floodProb > 60 ? 'Critical risk' : floodProb > 30 ? 'Moderate' : 'Low risk'}
+                  trendDir={floodProb > 60 ? 'up' : floodProb > 30 ? 'neutral' : 'down'} />
+                <StatCard icon={CloudRain} color="#3b82f6" loading={loading}
+                  label="72h Rainfall" value={liveData ? `${liveData.total_72h_rain} mm` : '—'}
+                  sub="Actual region accumulation" trend={liveData && liveData.total_72h_rain > 150 ? 'Heavy' : 'Nominal'} trendDir={liveData && liveData.total_72h_rain > 150 ? 'up' : 'neutral'} />
+                <StatCard icon={Droplets} color="#059669" loading={loading}
+                  label="Drain Distance" value={liveData ? `${liveData.drain_distance_m} m` : '—'}
+                  sub="Nearest major outlet" />
+                <StatCard icon={Mountain} color="#7c3aed" loading={loading}
+                  label="Elevation MSL" value={liveData ? `${liveData.elevation_m} m` : '—'}
+                  sub="Mean sea level offset" />
+              </div>
+
+              {/* Hero Banner (Square) */}
+              <div className="hero-banner">
+                <div className="hero-content">
+                  <div className="hero-left">
+                    <div className="hero-greeting">
+                      <ShieldAlert size={20} />
+                      <span>Flood Risk Dashboard</span>
+                    </div>
+                    <div className="hero-city">{targetCity.charAt(0).toUpperCase() + targetCity.slice(1)}, India</div>
+                    <div className="hero-meta">
+                      <span>Real-time monitoring</span>
+                      <span className="hero-dot">•</span>
+                      <span>AI fusion algorithms</span>
+                    </div>
+                    <div className="hero-date">{new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</div>
+                  </div>
+                  <div className="hero-risk-badge" style={{ background: floodProb > 60 ? 'rgba(220,38,38,0.15)' : floodProb > 30 ? 'rgba(217,119,6,0.15)' : 'rgba(5,150,105,0.15)', color: floodProb > 60 ? '#dc2626' : floodProb > 30 ? '#d97706' : '#059669', borderColor: floodProb > 60 ? 'rgba(220,38,38,0.3)' : floodProb > 30 ? 'rgba(217,119,6,0.3)' : 'rgba(5,150,105,0.3)' }}>
+                    <div className="hero-risk-value">{loading ? '—' : `${floodProb.toFixed(0)}%`}</div>
+                    <div className="hero-risk-label">FLOOD RISK</div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Stat Cards */}
-            <div className="stat-row animate-in">
-              <StatCard icon={ShieldAlert} color={floodColor}
-                label="Flood Probability" value={loading ? '—' : `${floodProb.toFixed(1)}%`}
-                sub="AI predictive score" trend={floodProb > 60 ? 'Critical risk' : floodProb > 30 ? 'Moderate' : 'Low risk'}
-                trendDir={floodProb > 60 ? 'up' : floodProb > 30 ? 'neutral' : 'down'} />
-              <StatCard icon={CloudRain} color="#38bdf8"
-                label="72h Rainfall" value={liveData ? `${liveData.total_72h_rain} mm` : '—'}
-                sub="Actual region accumulation" trend={liveData && liveData.total_72h_rain > 150 ? 'Heavy' : 'Nominal'} trendDir={liveData && liveData.total_72h_rain > 150 ? 'up' : 'neutral'} />
-              <StatCard icon={Droplets} color="#34d399"
-                label="Drain Distance" value={liveData ? `${liveData.drain_distance_m} m` : '—'}
-                sub="Nearest major outlet" />
-              <StatCard icon={Mountain} color="#a78bfa"
-                label="Elevation MSL" value={liveData ? `${liveData.elevation_m} m` : '—'}
-                sub="Mean sea level offset" />
-            </div>
+            {/* System Status Bar */}
+            <SystemStatusBar apiPhase={apiPhase} liveData={liveData} prediction={prediction} />
 
             {/* Rainfall Timeline */}
-            <div className="chart-card">
+            <div className="chart-card card-accent-blue">
               <SectionHeader icon={TrendingUp} color="#38bdf8" title="Global Precipitation Telemetry (Open-Meteo Feed)" badge="LIVE" />
               <div className="chart-body">
                 <ResponsiveContainer width="100%" height={160}>
                   <AreaChart data={rainfallSeries} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
                     <defs>
                       <linearGradient id="rainGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="time" tick={{ fontSize: 9 }} interval={11} />
                     <YAxis tick={{ fontSize: 10 }} />
                     <Tooltip content={<RainTooltip />} />
-                    <Area type="monotone" dataKey="mm" stroke="#38bdf8" strokeWidth={2} fill="url(#rainGrad)" dot={false} activeDot={{ r: 4, fill: '#38bdf8' }} />
+                    <Area type="monotone" dataKey="mm" stroke="#3b82f6" strokeWidth={2} fill="url(#rainGrad)" dot={false} activeDot={{ r: 4, fill: '#3b82f6' }} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -479,7 +686,7 @@ export default function App() {
             {/* Controls + Risk Assessment */}
             <div className="row-2col animate-in" style={{ animationDelay: '0.2s' }}>
               {/* Input Controls */}
-              <div className="card">
+              <div className="card card-accent-green">
                 <SectionHeader icon={Activity} color="#10b981" title="Live Telemetry Setup" badge="CONNECTED" />
                 <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div>
@@ -527,7 +734,7 @@ export default function App() {
               </div>
 
               {/* Flood Risk Assessment */}
-              <div className="card flood-card animate-in" style={{ animationDelay: '0.1s' }}>
+              <div className="card card-accent-orange flood-card animate-in" style={{ animationDelay: '0.1s' }}>
                 <div className="water-overlay" style={{ 
                   height: `${floodProb}%`, 
                   background: 'linear-gradient(180deg, rgba(14, 165, 233, 0.1) 0%, rgba(14, 165, 233, 0.25) 100%)',
@@ -578,16 +785,46 @@ export default function App() {
 
           {/* ══ SAR VISION ══ */}
           {tab === 'vision' && <>
-            <div className="page-header">
-              <div>
-                <div className="page-title">SAR Imagery Analysis</div>
-                <div className="page-subtitle">Computer vision segmentation · Feature mapping · GEE satellite feed</div>
+            <div className="hero-banner hero-purple animate-in">
+              <div className="hero-content">
+                <div className="hero-left">
+                  <div className="hero-greeting"><Satellite size={20} /><span>SAR Imagery Analysis</span></div>
+                  <div className="hero-city">Computer Vision Module</div>
+                  <div className="hero-meta">
+                    <span>Deep learning segmentation</span>
+                    <span className="hero-dot">•</span>
+                    <span>GEE satellite feed</span>
+                    <span className="hero-dot">•</span>
+                    <span>ResNet50 architecture</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="card">
+
+            <div className="vision-stats-row">
+              {[
+                { icon: Satellite, color: '#818cf8', label: 'Model',     value: 'ResNet50 v1' },
+                { icon: Layers,   color: '#38bdf8', label: 'Input Size', value: '128x128 px' },
+                { icon: Eye,      color: '#10b981', label: 'Mode',       value: 'SAR Segmentation' },
+                { icon: Zap,      color: '#f59e0b', label: 'GEE Sync',   value: visionLoading ? 'Running...' : 'Ready' },
+              ].map(s => (
+                <div key={s.label} className="vision-stat-chip">
+                  <div className="vsc-icon" style={{ background: `${s.color}15`, border: `1px solid ${s.color}30` }}>
+                    <s.icon size={14} color={s.color} />
+                  </div>
+                  <div>
+                    <div className="vsc-label">{s.label}</div>
+                    <div className="vsc-value" style={{ color: s.color }}>{s.value}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="card card-accent-blue">
               <SectionHeader icon={Satellite} color="#38bdf8" title="SAR Imagery Analysis" badge="IMAGE ANALYTICS" />
               <div className="vision-grid">
                 <div className="vision-upload">
+                  <div className="vision-panel-label">Input Source</div>
                   <label htmlFor="vf" className={`dropzone ${visionFile ? 'active' : ''}`}>
                     <UploadCloud size={26} color={visionFile ? '#38bdf8' : 'var(--muted)'} />
                     <span className="dz-title">{visionFile ? visionFile.name : 'Upload SAR image or satellite scan'}</span>
@@ -598,18 +835,17 @@ export default function App() {
                   <button className="infer-btn" disabled={visionLoading || !visionFile} onClick={runVision}>
                     {visionLoading ? <><span className="spinner" />Analyzing...</> : <><Bot size={14} />Analyze Image</>}
                   </button>
-                  <div className="or-divider"><span>or fetch satellite feed</span></div>
+                  <div className="or-divider"><span>or fetch live satellite feed</span></div>
+                  <div className="vision-panel-label">Target Region</div>
                   <select className="city-select" value={targetCity} onChange={e => setTargetCity(e.target.value)}>
                     <option value="mumbai">Mumbai Region</option>
                     <option value="bengaluru">Bengaluru</option>
                     <option value="chennai">Chennai</option>
                     <option value="pune">Pune District</option>
                   </select>
-                  <div className="btn-row">
-                    <button className="infer-btn purple" disabled={visionLoading} onClick={syncAndFetchSAR} style={{ flex: 1 }}>
-                      {visionLoading ? <span className="spinner" /> : <Zap size={14} />} Live Sync & Analyze SAR
-                    </button>
-                  </div>
+                  <button className="infer-btn purple" disabled={visionLoading} onClick={syncAndFetchSAR} style={{ width: '100%' }}>
+                    {visionLoading ? <><span className="spinner" />Syncing GEE...</> : <><Zap size={14} />Live Sync &amp; Analyze SAR</>}
+                  </button>
                   {visionFile && !visionLoading && (
                     <button className="clear-btn" onClick={() => { setVisionFile(null); setVisionResult(null); setVisionPreview(null); }}>
                       Clear Selection
@@ -779,118 +1015,245 @@ export default function App() {
           {/* ══ ALERTS SYSTEM ══ */}
           {tab === 'alerts' && (
             <div className="alerts-page">
-              <div className="page-header">
-                <div>
-                  <div className="page-title">Active Alerts & Dispatches</div>
-                  <div className="page-subtitle">Real-time cross-region monitoring • Automated alarm aggregation</div>
+              {/* Hero */}
+              <div className="hero-banner hero-amber animate-in">
+                <div className="hero-content" style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <div className="hero-left">
+                    <div className="hero-greeting"><Bell size={20} /><span>Active Alerts &amp; Dispatches</span></div>
+                    <div className="hero-city">Cross-Region Monitoring</div>
+                    <div className="hero-meta">
+                      <span>Automated alarm aggregation</span>
+                      <span className="hero-dot">•</span>
+                      <span>{alertsData?.summary ? `${alertsData.summary.critical + alertsData.summary.warning} active alerts` : 'Loading...'}</span>
+                    </div>
+                  </div>
+                  <button className="infer-btn" onClick={fetchAlerts} disabled={alertsLoading} style={{ background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.3)', color: '#fff', boxShadow: 'none', marginLeft: 'auto' }}>
+                    {alertsLoading ? <span className="spinner" /> : <Radio size={14} />} Refresh All
+                  </button>
                 </div>
-                <button className="infer-btn ghost" onClick={fetchAlerts} disabled={alertsLoading}>
-                  {alertsLoading ? <span className="spinner" /> : <Radio size={14} />} Refresh All Regions
-                </button>
               </div>
 
-              {alertsLoading && !alertsData ? (
-                <div style={{ padding: 100, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
-                  <div className="scan-bar" style={{ width: 200 }}><div className="scan-fill" /></div>
-                  <span style={{ fontSize: '.7rem', color: 'var(--blue)', fontWeight: 700, letterSpacing: 2 }}>POLLING REGIONAL SENSORS...</span>
-                </div>
-              ) : (
-                <div className="alerts-container">
-                  {alertsData && (
-                    <div className="alerts-summary">
-                      <div className="summary-item" style={{ borderColor: 'rgba(239, 68, 68, 0.2)' }}>
+              {/* Summary Cards */}
+              <div className="alerts-summary">
+                {alertsData ? (
+                  <>
+                    <div className="summary-item summary-critical">
+                      <div className="summary-icon"><AlertTriangle size={20} /></div>
+                      <div>
                         <div className="summary-count" style={{ color: 'var(--red)' }}>{alertsData.summary.critical}</div>
                         <div className="summary-label">Critical Alerts</div>
                       </div>
-                      <div className="summary-item" style={{ borderColor: 'rgba(245, 158, 11, 0.2)' }}>
+                    </div>
+                    <div className="summary-item summary-warning">
+                      <div className="summary-icon"><ShieldAlert size={20} /></div>
+                      <div>
                         <div className="summary-count" style={{ color: 'var(--amber)' }}>{alertsData.summary.warning}</div>
                         <div className="summary-label">Active Warnings</div>
                       </div>
-                      <div className="summary-item" style={{ borderColor: 'rgba(16, 185, 129, 0.2)' }}>
+                    </div>
+                    <div className="summary-item summary-safe">
+                      <div className="summary-icon"><CheckCircle size={20} /></div>
+                      <div>
                         <div className="summary-count" style={{ color: 'var(--green)' }}>{alertsData.summary.clear}</div>
                         <div className="summary-label">Safe Regions</div>
                       </div>
                     </div>
-                  )}
-
-
-                  {!alertsData?.alerts?.length ? (
-                    <div className="vr-empty">
-                      <ShieldAlert size={40} style={{ color: 'var(--muted)' }} />
-                      <span>No alerts detected</span>
+                  </>
+                ) : (
+                  [0,1,2].map(i => (
+                    <div key={i} className="summary-item">
+                      <div className="stat-skeleton" style={{ width: '100%' }}>
+                        <div className="skel skel-icon" />
+                        <div className="skel skel-val" />
+                        <div className="skel skel-label" />
+                      </div>
                     </div>
-                  ) : (
-                    alertsData.alerts.map(alert => {
-                      const isHigh = alert.risk_level.includes('HIGH') || alert.risk_level.includes('DANGER');
-                      const isMed = alert.risk_level.includes('MODERATE') || alert.risk_level.includes('MONITOR');
-                      const color = isHigh ? 'var(--red)' : isMed ? 'var(--amber)' : 'var(--green)';
-                      const Icon = isHigh ? AlertTriangle : isMed ? ShieldAlert : CheckCircle;
+                  ))
+                )}
+              </div>
 
-                      return (
-                        <div key={alert.id} className={`alert-card ${isHigh ? 'critical pulse-red' : isMed ? 'warning' : ''}`}>
-                          <div className="alert-icon-wrap" style={{ color, background: `${color}10`, borderColor: `${color}25` }}>
-                            <Icon size={24} />
-                          </div>
-
-                          <div className="alert-main">
-                            <div className="alert-city" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              {alert.city} REGION
-                              {alert.trend && (
-                                <span style={{ fontSize: '.65rem', padding: '2px 8px', borderRadius: 4, background: alert.trend.includes('Rising') ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: alert.trend.includes('Rising') ? 'var(--red)' : 'var(--green)', fontWeight: 700, border: '1px solid currentColor' }}>
-                                  {alert.trend}
-                                </span>
-                              )}
-                            </div>
-                            <div className="alert-meta">
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><CloudRain size={12} /> {alert.total_rain_72h}mm rain</span>
-                              <span style={{ color: 'var(--border3)' }}>|</span>
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><TrendingUp size={12} /> {alert.forecast_24h}mm forecast</span>
-                              <span style={{ color: 'var(--border3)' }}>|</span>
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--blue)' }}><Satellite size={12} /> SAR: {alert.sar_validation}</span>
-                            </div>
-                            <div className="alert-action">
-                              <strong>Recommended:</strong> {alert.action}
-                            </div>
-                          </div>
-
-                          <div className="alert-stats" style={{ minWidth: 240, display: 'flex', gap: 20, alignItems: 'center' }}>
-                            <div style={{ flex: 1, height: 50, background: 'var(--surface2)', borderRadius: 8, padding: '4px 8px' }}>
-                              <ResponsiveContainer width="100%" height="100%">
-                                <AreaChart data={alert.history}>
-                                  <Area type="monotone" dataKey="prob" stroke={color} fill={color} fillOpacity={0.1} isAnimationActive={false} />
-                                </AreaChart>
-                              </ResponsiveContainer>
-                              <div style={{ fontSize: '.5rem', color: 'var(--muted)', textAlign: 'center', marginTop: 2 }}>5-Day Risk Trend</div>
-                            </div>
-
-                            <div style={{ textAlign: 'right', minWidth: 80 }}>
-                              <div className="alert-prob-wrap" style={{ color }}>
-                                <span className="alert-prob">{alert.probability}%</span>
-                              </div>
-                              <div className="alert-label">Flood Risk</div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
+              {/* Loading */}
+              {alertsLoading && (
+                <div className="alerts-loading">
+                  <div className="scan-bar" style={{ width: 200 }}><div className="scan-fill" /></div>
+                  <span>POLLING REGIONAL SENSORS...</span>
                 </div>
               )}
+
+              {/* Offline state — show skeleton alert cards */}
+              {!alertsLoading && !alertsData && (
+                <>
+                  <div className="offline-banner">
+                    <div className="offline-icon"><AlertTriangle size={28} /></div>
+                    <div className="offline-text">
+                      <div className="offline-title">Alerts Unavailable</div>
+                      <div className="offline-sub">Cannot reach the backend API. Start the server to load regional alert data.</div>
+                    </div>
+                    <button className="infer-btn" onClick={fetchAlerts} style={{ flexShrink: 0 }}>
+                      <Radio size={14} /> Retry
+                    </button>
+                  </div>
+                  <div className="alerts-list">
+                    {['MUMBAI', 'CHENNAI', 'BENGALURU', 'PUNE'].map((city, i) => (
+                      <div key={city} className="alert-card-new ac-warning">
+                        <div className="acn-accent" style={{ background: 'var(--border2)' }} />
+                        <div className="acn-icon" style={{ color: 'var(--muted)', background: 'var(--surface2)', border: '1px solid var(--border)' }}>
+                          <ShieldAlert size={22} />
+                        </div>
+                        <div className="acn-body">
+                          <div className="acn-header">
+                            <span className="acn-city" style={{ color: 'var(--text3)' }}>{city} REGION</span>
+                            <span className="acn-level" style={{ color: 'var(--muted2)', background: 'var(--surface2)', borderColor: 'var(--border)' }}>AWAITING DATA</span>
+                          </div>
+                          <div className="acn-meta">
+                            <span><CloudRain size={11} />— mm / 72h</span>
+                            <span><TrendingUp size={11} />— mm forecast</span>
+                            <span style={{ color: 'var(--muted)' }}><Satellite size={11} />SAR: Pending</span>
+                          </div>
+                          <div className="acn-action" style={{ color: 'var(--muted2)' }}>
+                            <Radio size={11} color="var(--muted)" />
+                            <span>Connect backend to load live risk assessment</span>
+                          </div>
+                        </div>
+                        <div className="acn-right">
+                          <div className="acn-prob" style={{ color: 'var(--muted)' }}>
+                            <span className="acn-prob-val">—%</span>
+                            <span className="acn-prob-label">Flood Risk</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* No alerts */}
+              {!alertsLoading && alertsData && !alertsData?.alerts?.length && (
+                <div className="vr-empty" style={{ minHeight: 200 }}>
+                  <ShieldAlert size={40} style={{ color: 'var(--muted)' }} />
+                  <span>No alerts detected</span>
+                </div>
+              )}
+
+              <div className="alerts-list">
+                {alertsData?.alerts?.map(alert => {
+                  const isHigh = alert.risk_level.includes('HIGH') || alert.risk_level.includes('DANGER');
+                  const isMed  = alert.risk_level.includes('MODERATE') || alert.risk_level.includes('MONITOR');
+                  const color  = isHigh ? 'var(--red)' : isMed ? 'var(--amber)' : 'var(--green)';
+                  const rawColor = isHigh ? '#ef4444' : isMed ? '#f59e0b' : '#10b981';
+                  const Icon   = isHigh ? AlertTriangle : isMed ? ShieldAlert : CheckCircle;
+                  return (
+                    <div key={alert.id} className={`alert-card-new ${isHigh ? 'ac-critical' : isMed ? 'ac-warning' : 'ac-safe'}`}>
+                      {/* Left accent */}
+                      <div className="acn-accent" style={{ background: color }} />
+
+                      {/* Icon */}
+                      <div className="acn-icon" style={{ color, background: `${rawColor}12`, border: `1px solid ${rawColor}25` }}>
+                        <Icon size={22} />
+                      </div>
+
+                      {/* Main info */}
+                      <div className="acn-body">
+                        <div className="acn-header">
+                          <span className="acn-city">{alert.city} REGION</span>
+                          {alert.trend && (
+                            <span className="acn-trend" style={{
+                              background: alert.trend.includes('Rising') ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
+                              color: alert.trend.includes('Rising') ? 'var(--red)' : 'var(--green)',
+                              borderColor: alert.trend.includes('Rising') ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'
+                            }}>{alert.trend}</span>
+                          )}
+                          <span className="acn-level" style={{ color, background: `${rawColor}10`, borderColor: `${rawColor}30` }}>{alert.risk_level}</span>
+                        </div>
+                        <div className="acn-meta">
+                          <span><CloudRain size={11} />{alert.total_rain_72h}mm / 72h</span>
+                          <span><TrendingUp size={11} />{alert.forecast_24h}mm forecast</span>
+                          <span style={{ color: 'var(--blue)' }}><Satellite size={11} />SAR: {alert.sar_validation}</span>
+                        </div>
+                        <div className="acn-action">
+                          <AlertTriangle size={11} color={rawColor} />
+                          <span>{alert.action}</span>
+                        </div>
+                      </div>
+
+                      {/* Chart + Probability */}
+                      <div className="acn-right">
+                        <div className="acn-chart">
+                          <ResponsiveContainer width="100%" height={52}>
+                            <AreaChart data={alert.history} margin={{ top: 2, right: 2, left: 2, bottom: 0 }}>
+                              <defs>
+                                <linearGradient id={`ag-${alert.city}`} x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="5%" stopColor={rawColor} stopOpacity={0.3} />
+                                  <stop offset="95%" stopColor={rawColor} stopOpacity={0} />
+                                </linearGradient>
+                              </defs>
+                              <Area type="monotone" dataKey="prob" stroke={rawColor} strokeWidth={1.5} fill={`url(#ag-${alert.city})`} isAnimationActive={false} dot={false} />
+                            </AreaChart>
+                          </ResponsiveContainer>
+                          <div className="acn-chart-label">5-Day Trend</div>
+                        </div>
+                        <div className="acn-prob" style={{ color }}>
+                          <span className="acn-prob-val">{alert.probability}%</span>
+                          <span className="acn-prob-label">Flood Risk</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
+          {/* ══ GAN SIMULATOR ══ */}
+          {tab === 'simulator' && <SimulatorTab />}
+
+          {/* ══ DOCUMENTATION ══ */}
+          {tab === 'docs' && <DocsTab />}
+
+          {/* ══ FLOOD MAP TAB ══ */}
+          {tab === 'map' && (
+            <FloodMap targetCity={targetCity} setTargetCity={setTargetCity} />
+          )}
+
           {/* ══ PLACEHOLDER TABS ══ */}
-          {['pipeline', 'map', 'settings'].includes(tab) && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--muted)', padding: 60 }}>
-              <Database size={40} style={{ color: 'var(--muted)' }} />
-              <span style={{ fontSize: '.9rem', fontWeight: 600, color: 'var(--text3)' }}>{tab.charAt(0).toUpperCase() + tab.slice(1)}</span>
-              <span style={{ fontSize: '.75rem', color: 'var(--muted2)' }}>This module is under development.</span>
+          {['pipeline', 'settings'].includes(tab) && (
+            <div className="coming-soon-page">
+              <div className="coming-soon-card">
+                <div className="cs-badge">COMING SOON</div>
+                <div className="cs-icon">
+                  {tab === 'pipeline' ? <Database size={48} /> : <Settings size={48} />}
+                </div>
+                <div className="cs-title">{tab === 'pipeline' ? 'Data Pipeline Manager' : 'System Settings'}</div>
+                <div className="cs-desc">
+                  {tab === 'pipeline' ? 'Monitor ETL workflows, manage data ingestion schedules, and track processing status across all pipeline modules.' : 'Configure system preferences, API keys, notification settings, and user access management.'}
+                </div>
+                <div className="cs-features">
+                  {(tab === 'pipeline' ? ['Automated scheduling', 'Error monitoring', 'Data validation'] : ['API configuration', 'Alert thresholds', 'User management']).map(f => (
+                    <span key={f} className="cs-feature-tag">{f}</span>
+                  ))}
+                </div>
+                <div className="cs-version">Expected in v3.0 Release</div>
+              </div>
             </div>
           )}
 
         </main>
       </div>
 
+      {/* Footer */}
+      <footer className="footer">
+        <div className="footer-left">
+          <span className="footer-brand">AquaAlert</span>
+          <span className="footer-version">v2.1.0</span>
+          <span className="footer-sep">•</span>
+          <span>Flood Risk Intelligence Platform</span>
+        </div>
+        <div className="footer-right">
+          <span className="footer-badge-ai">⚡ Powered by AI</span>
+          <span className="footer-sep">•</span>
+          <span>© {new Date().getFullYear()} Urban Flood Prediction System</span>
+        </div>
+      </footer>
       {/* Lightbox */}
       {lightbox && (
         <div className="lightbox-overlay" onClick={() => setLightbox(null)}>
@@ -946,7 +1309,7 @@ export default function App() {
           <input 
             className="chat-input" 
             placeholder="Ask about flood logic..." 
-            style={{ background: 'none', border: 'none', color: '#fff', width: '100%', outline: 'none', fontSize: '14px' }}
+            style={{ background: 'none', border: 'none', color: 'var(--text)', width: '100%', outline: 'none', fontSize: '14px' }}
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
             onKeyDown={e => {
