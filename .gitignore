@@ -1,56 +1,76 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
-
-# Environments
-.venv/
-venv/
-ENV/
-env/
-Lib/
-Scripts/
-etc/
-share/
-Include/
-pip-selfcheck.json
-
-# Node modules
+# Dependencies
 node_modules/
-frontend/node_modules/
+**/node_modules/
 
-# Build outputs
-dist/
-build/
-frontend/dist/
-
-# Configuration / Secrets
-.env
-backend/.env
-frontend/.env
-*.local
-
-# Large Model Files (H5, PKL)
-# These are often > 100MB and should be handled via Git LFS
-models/**/*.h5
-models/**/*.pkl
-models/**/*.pt
-models/**/*.pth
-models/**/*.onnx
-
-# Data and Outputs
-data/raw/
-data/processed/
-outputs/
+# Logs
+logs
 *.log
-grep_results.txt
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# Editor / IDE
+# Environment Variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Build folders
+build/
+dist/
+.next/
+out/
+
+# React
+frontend/build/
+
+# Cache
+.cache/
+.parcel-cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
 .vscode/
 .idea/
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage
+coverage/
+.nyc_output/
+
+# Temporary files
+tmp/
+temp/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Database files
+*.sqlite
+*.db
+
+# Uploads (optional)
+uploads/
+
+# Package lock files (optional)
+# Uncomment if you don't want them tracked
+# package-lock.json
+# yarn.lock
